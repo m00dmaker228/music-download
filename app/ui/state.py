@@ -23,6 +23,7 @@ class AppState(QObject):
     selection_changed = Signal(list)  # list[Path]
     files_changed = Signal()  # ask the file browser to rescan
     status_message = Signal(str)  # short text for the status bar
+    enqueue_tracks = Signal(list, str, str)  # (list[Track], prefix, fmt) → download queue
 
     def __init__(self) -> None:
         super().__init__()

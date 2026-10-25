@@ -28,6 +28,8 @@ def main() -> int:
         print("2026.10.21-fake")
         return 0
     url = argv[-1]
+    if url.startswith(("scsearch", "ytsearch")):
+        url = "search://" + url
     scheme, _, rest = url.partition("://")
     if "-J" in argv:
         if scheme == "fail":
