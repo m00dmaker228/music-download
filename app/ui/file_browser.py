@@ -298,7 +298,7 @@ class FileBrowser(QWidget):
     def _apply_filter(self) -> None:
         self.proxy.prefix = self.prefix_box.currentData() or ""
         self.proxy.needle = self.filter_edit.text().strip().lower()
-        self.proxy.invalidateRowsFilter()
+        self.proxy.invalidate()
         self.count_label.setText(f"Файлів: {self.proxy.rowCount()} з {self.model.rowCount()}")
 
     def _emit_selection(self, *_args) -> None:
