@@ -1,0 +1,39 @@
+[project]
+name = "music-toolbox"
+version = "0.1.0"
+description = "Desktop GUI for downloading, tagging and processing music tracks (yt-dlp + ffmpeg)."
+requires-python = ">=3.12"
+readme = "README.md"
+dependencies = [
+    "PySide6>=6.7",
+    "mutagen>=1.47",
+]
+
+[project.scripts]
+music-toolbox = "app.main:main"
+
+[dependency-groups]
+dev = [
+    "pytest>=8.0",
+    "ruff>=0.5",
+    "pyinstaller>=6.0",
+]
+
+[build-system]
+requires = ["hatchling"]
+build-backend = "hatchling.build"
+
+[tool.hatch.build.targets.wheel]
+packages = ["app"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+addopts = "-q"
+
+[tool.ruff]
+line-length = 100
+target-version = "py312"
+exclude = ["legacy", "build"]
+
+[tool.ruff.lint]
+select = ["E", "F", "W", "I", "UP", "B"]
