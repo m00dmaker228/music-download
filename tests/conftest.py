@@ -83,3 +83,32 @@ def sine_wav(tmp_path: Path) -> Path:
         check=True,
     )
     return out
+
+
+# ---- fake yt-dlp (python script) wired through binaries.find
+
+
+@pytest.fixture
+def fake_ytdlp(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
+    """Route `binaries.find("yt-dlp")` to tests/fake_ytdlp.py (portable, no shebang needed)."""
+    from app.core import binaries
+
+    script = Path(__file__).parent / "fake_ytdlp.py"
+    if sys.platform == "win32":
+        launcher = tmp_path / "yt-dlp.bat"
+        launcher.write_text(f'@"{sys.executable}" "{script}" %*\r\n', encoding="utf-8")
+    else:
+        launcher = tmp_path / "yt-dlp"
+        launcher.write_text(
+            f'#!/bin/sh\nexec "{sys.executable}" "{script}" "$@"\n', encoding="utf-8"
+        )
+        launcher.chmod(0o755)
+    real_find = binaries.find
+
+    def find(name: str):
+        if name == "yt-dlp":
+            return launcher
+        return real_find(name)
+
+    monkeypatch.setattr(binaries, "find", find)
+    return launcher

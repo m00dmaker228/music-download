@@ -92,7 +92,80 @@ def popen_kwargs() -> dict:
     }
     if IS_WINDOWS:
         kwargs["creationflags"] = CREATE_NO_WINDOW
+    else:
+        # Own process group so kill_tree() can take down ffmpeg children of yt-dlp.
+        kwargs["start_new_session"] = True
     return kwargs
+
+
+def kill_tree(proc: subprocess.Popen) -> None:
+    """Kill a process started by popen() together with its children."""
+    if proc.poll() is not None:
+        return
+    try:
+        if IS_WINDOWS:
+            subprocess.run(
+                ["taskkill", "/F", "/T", "/PID", str(proc.pid)],
+                capture_output=True,
+                creationflags=CREATE_NO_WINDOW,
+                check=False,
+            )
+        else:
+            import signal
+
+            os.killpg(proc.pid, signal.SIGKILL)
+    except (OSError, subprocess.SubprocessError) as exc:
+        log.warning("kill_tree(%s) failed: %s", proc.pid, exc)
+    try:
+        proc.kill()
+    except OSError:
+        pass
+    try:
+        proc.wait(timeout=10)
+    except subprocess.TimeoutExpired:
+        log.warning("Process %s did not exit after kill", proc.pid)
+
+
+def stream_lines(
+    proc: subprocess.Popen,
+    on_line: Callable[[str], None],
+    is_cancelled: CancelFn | None = None,
+    poll_interval: float = 0.2,
+) -> int:
+    """Feed every stdout line to `on_line`; kill the process if `is_cancelled()` turns true.
+
+    Reading happens on a helper thread so a silent child (e.g. ffmpeg muxing)
+    never blocks cancellation. Returns the exit code.
+    """
+    import queue
+    import threading
+
+    q: queue.Queue[str | None] = queue.Queue()
+
+    def reader() -> None:
+        try:
+            for line in proc.stdout:  # type: ignore[union-attr]
+                q.put(line.rstrip("\r\n"))
+        finally:
+            q.put(None)
+
+    threading.Thread(target=reader, daemon=True).start()
+    cancelled = False
+    while True:
+        try:
+            line = q.get(timeout=poll_interval)
+        except queue.Empty:
+            if is_cancelled and is_cancelled() and not cancelled:
+                cancelled = True
+                kill_tree(proc)
+            continue
+        if line is None:
+            break
+        on_line(line)
+        if is_cancelled and is_cancelled() and not cancelled:
+            cancelled = True
+            kill_tree(proc)
+    return proc.wait()
 
 
 def format_command(args: Sequence[str | Path]) -> str:
