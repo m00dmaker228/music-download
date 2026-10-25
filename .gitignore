@@ -7,3 +7,4 @@ dist/
 build/MusicToolbox/
 *.spec.bak
 *.egg-info/
+build/pyinstaller/
