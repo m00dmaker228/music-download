@@ -79,6 +79,12 @@ class Worker(QRunnable):
             self.signals.done.emit()
 
 
-def start(worker: Worker) -> Worker:
-    QThreadPool.globalInstance().start(worker)
+_running: set[Worker] = set()
+
+
+def start(worker: Worker, pool: QThreadPool | None = None) -> Worker:
+    """Start the worker, keeping a strong reference until it is done."""
+    _running.add(worker)
+    worker.signals.done.connect(lambda w=worker: _running.discard(w))
+    (pool or QThreadPool.globalInstance()).start(worker)
     return worker

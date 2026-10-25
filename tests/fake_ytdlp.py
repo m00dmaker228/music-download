@@ -92,7 +92,7 @@ def main() -> int:
     title = f"Title {rest}"
     filename = out_tpl.replace("%(title)s", title).replace("%(ext)s", ext)
     info = {"id": rest, "ie_key": "Soundcloud", "title": title}
-    if scheme == "fail":
+    if scheme in ("fail", "dlfail"):
         print("ERROR: Unable to download: fake failure")
         return 1
     if scheme == "exists":

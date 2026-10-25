@@ -67,6 +67,8 @@ class QueueItem:
     downloaded_bytes: int = 0
     filename: str | None = None
     error: str | None = None
+    group: str = ""  # playlist / batch this item belongs to
+    index: int = 0  # 1-based position inside the playlist (0 = unknown)
 
 
 @dataclass(slots=True)
