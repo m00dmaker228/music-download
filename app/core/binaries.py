@@ -185,10 +185,8 @@ def run(args: Sequence[str | Path], timeout: float | None = 60) -> subprocess.Co
     """Run to completion and capture stdout (stderr merged)."""
     cmd = [str(a) for a in args]
     log.info("RUN %s", format_command(cmd))
-    kwargs = popen_kwargs()
-    kwargs.pop("stdout")
-    kwargs.pop("stderr")
-    return subprocess.run(cmd, capture_output=True, timeout=timeout, check=False, **kwargs)
+    kwargs = popen_kwargs()  # stderr is merged into stdout, same as popen()
+    return subprocess.run(cmd, timeout=timeout, check=False, **kwargs)
 
 
 # --------------------------------------------------------------------------- version
