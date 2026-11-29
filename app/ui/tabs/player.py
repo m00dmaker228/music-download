@@ -222,7 +222,7 @@ class PlayerTab(BaseTab):
     def _load_playlist(self, path: Path) -> None:
         try:
             result = playlists.read_m3u8(path)
-        except OSError as exc:
+        except (OSError, UnicodeError) as exc:
             log.error("Cannot read playlist %s: %s", path, exc)
             QMessageBox.critical(self, "Плейлисти", f"Не вдалося відкрити плейлист:\n{exc}")
             self._refresh_playlists()
@@ -349,15 +349,14 @@ class PlayerTab(BaseTab):
         destination = row + direction
         if not 0 <= row < len(self.tracks) or not 0 <= destination < len(self.tracks):
             return
-        self.tracks[row], self.tracks[destination] = self.tracks[destination], self.tracks[row]
-        current_path = (
+        playing = (
             self.tracks[self.current_index]
             if 0 <= self.current_index < len(self.tracks)
             else None
         )
+        self.tracks[row], self.tracks[destination] = self.tracks[destination], self.tracks[row]
+        self.current_index = self.tracks.index(playing) if playing in self.tracks else -1
         self._set_tracks(self.tracks)
-        if current_path in self.tracks:
-            self.current_index = self.tracks.index(current_path)
         self.track_table.selectRow(destination)
         self._save_playlist_after_edit()
 

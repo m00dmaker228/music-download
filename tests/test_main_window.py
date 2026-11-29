@@ -29,7 +29,7 @@ def _spin(ms: int = 300) -> None:
 
 
 @pytest.mark.usefixtures("no_path_binaries")
-def test_window_opens_with_five_tabs(qapp, fake_binary) -> None:
+def test_window_opens_with_tabs(qapp, fake_binary) -> None:
     from app.core import binaries, paths
 
     fake_binary(paths.bin_dir() / binaries.exe_name("yt-dlp"), "2026.10.01")
@@ -42,6 +42,7 @@ def test_window_opens_with_five_tabs(qapp, fake_binary) -> None:
         "Завантажити",
         "Пошук",
         "Плеєр",
+        "Дублікати",
         "Теги",
         "Обробка",
         "Налаштування",
@@ -66,4 +67,16 @@ def test_window_opens_with_five_tabs(qapp, fake_binary) -> None:
     assert "ffmpeg" in win.process_tab.banner.text()
     assert "ffmpeg" in win.status_bins.text()
     assert win.settings_tab.bin_table.item(0, 2).text() == "2026.10.01"
+    win.close()
+
+
+@pytest.mark.usefixtures("no_path_binaries")
+def test_duplicate_tab_can_open_player_tab(qapp, monkeypatch) -> None:
+    state = AppState()
+    monkeypatch.setattr(state, "refresh_binaries", lambda: None)
+    win = MainWindow(state)
+
+    win.duplicates_tab.open_player_requested.emit()
+
+    assert win.tabs.currentWidget() is win.player_tab
     win.close()

@@ -21,6 +21,7 @@ from app.ui import taskbar
 from app.ui.file_browser import FileBrowser
 from app.ui.state import AppState
 from app.ui.tabs.download import DownloadTab
+from app.ui.tabs.duplicates import DuplicateTab
 from app.ui.tabs.player import PlayerTab
 from app.ui.tabs.process import ProcessTab
 from app.ui.tabs.search import SearchTab
@@ -51,12 +52,14 @@ class MainWindow(QMainWindow):
         self.download_tab = DownloadTab(state)
         self.search_tab = SearchTab(state)
         self.player_tab = PlayerTab(state)
+        self.duplicates_tab = DuplicateTab(state)
         self.tags_tab = TagsTab(state)
         self.process_tab = ProcessTab(state)
         self.settings_tab = SettingsTab(state)
         self.tabs.addTab(self.download_tab, "Завантажити")
         self.tabs.addTab(self.search_tab, "Пошук")
         self.tabs.addTab(self.player_tab, "Плеєр")
+        self.tabs.addTab(self.duplicates_tab, "Дублікати")
         self.tabs.addTab(self.tags_tab, "Теги")
         self.tabs.addTab(self.process_tab, "Обробка")
         self.tabs.addTab(self.settings_tab, "Налаштування")
@@ -82,6 +85,9 @@ class MainWindow(QMainWindow):
         )
         self.status_sel.setText("Вибрано файлів: 0")
         self.status_bins.setText("Перевірка програм…")
+        self.duplicates_tab.open_player_requested.connect(
+            lambda: self.tabs.setCurrentWidget(self.player_tab)
+        )
 
         # Search results → download queue, and switch to that tab so the user sees them.
         state.enqueue_tracks.connect(lambda *_a: self.tabs.setCurrentWidget(self.download_tab))
