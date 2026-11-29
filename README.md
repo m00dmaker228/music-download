@@ -19,6 +19,7 @@
 | 8 | Реліз: іконка, Inno Setup, AppImage + .deb, CI `build.yml`, сповіщення, taskbar-прогрес | ✅ (зібрати й пройти на чистих ОС — див. нижче) |
 | 9 | Waveform-редактор (опційний) | — не робився |
 
+<<<<<<< HEAD
 ## Запуск із вихідного коду
 
 Потрібен Python 3.12 і [uv](https://docs.astral.sh/uv/).
@@ -81,6 +82,84 @@ git config --global --list
    до всіх файлів поточного каталогу. Файли, назви яких уже починаються з цього префікса,
    пропускаються. Конфлікти імен отримують суфікс `_2`, `_3` тощо.
 2. **Налаштування** — робоча папка (за замовчуванням `~/Music/soundcloud`), папка бекапів,
+=======
+## Швидкий старт на Windows (з нуля, без Python)
+
+Потрібен лише PowerShell і доступ до інтернету. Папку проєкту краще тримати поза OneDrive
+(наприклад `C:\dev\music-toolbox`), бо збірка створює ~200 МБ у `dist\`.
+
+1. Встановіть uv (менеджер Python-проєктів) — одна команда в PowerShell:
+   ```powershell
+   powershell -ExecutionPolicy ByPass -c "irm https://astral.sh/uv/install.ps1 | iex"
+   ```
+   Закрийте PowerShell і відкрийте знову, щоб команда `uv` стала доступною.
+2. Перейдіть у папку проєкту й підготуйте середовище (uv сам завантажить Python 3.12
+   і всі залежності, ~250 МБ):
+   ```powershell
+   cd C:\dev\music-toolbox
+   uv python install 3.12
+   uv sync --group dev
+   ```
+3. Запуск із вихідного коду:
+   ```powershell
+   uv run music-toolbox
+   ```
+4. Збірка exe:
+   ```powershell
+   uv run pyinstaller build/pyinstaller.spec
+   ```
+   Результат — папка `dist\MusicToolbox\` з `MusicToolbox.exe`. Переносити треба
+   **всю папку** (поряд лежить `_internal` з Qt і Python); на іншому комп'ютері Python
+   не потрібен.
+5. (Опційно) інсталятор `setup.exe` — встановіть [Inno Setup 6](https://jrsoftware.org/isdl.php)
+   і виконайте:
+   ```powershell
+   iscc /DAppVersion=0.1.0 build\installer.iss
+   ```
+   Результат — `dist\MusicToolbox-Setup-0.1.0.exe` (Program Files, ярлик, деінсталятор).
+
+Якщо замість uv у вас уже є Python 3.12 (python.org, з галочкою «Add python.exe to PATH»):
+
+```powershell
+python -m venv .venv
+.\.venv\Scripts\Activate.ps1      # якщо блокує політика: Set-ExecutionPolicy -Scope CurrentUser RemoteSigned
+pip install -e . pyinstaller
+python -m app.main                 # запуск
+pyinstaller build/pyinstaller.spec # exe
+```
+
+Перший запуск: додаток відкриє вкладку «Налаштування» і покаже, яких програм бракує.
+Натисніть «Встановити / оновити yt-dlp» і «Встановити / оновити ffmpeg + ffprobe» — вони
+завантажаться в `%LOCALAPPDATA%\MusicToolbox\bin` (не вшиті в exe навмисно, бо yt-dlp
+оновлюється кожні кілька тижнів). SmartScreen може попередити про непідписаний exe — це
+нормально для PyInstaller-збірок.
+
+## Linux
+
+```bash
+curl -LsSf https://astral.sh/uv/install.sh | sh     # uv, якщо нема
+uv python install 3.12 && uv sync --group dev
+uv run music-toolbox                                # запуск
+uv run pyinstaller build/pyinstaller.spec           # dist/MusicToolbox/
+bash build/build_appimage.sh 0.1.0                  # AppImage + .deb (потрібен dpkg-deb)
+```
+
+Бінарники — у `~/.local/share/MusicToolbox/bin`, конфіги — у `~/.config/MusicToolbox`.
+
+## Де що лежить
+
+- Порядок пошуку yt-dlp/ffmpeg/ffprobe: папка даних → `bin/` поряд із exe → `PATH`.
+- Конфіги (`settings.json`, `profiles.json`, `presets.json`): Windows —
+  `%LOCALAPPDATA%\MusicToolbox`, Linux — `~/.config/MusicToolbox`.
+- База SQLite (`library.sqlite3`: архів завантажених треків + кеш ffprobe) і лог
+  (`logs\music-toolbox.log`) — у папці даних. Кнопка «Відкрити файл логу» є в «Налаштуваннях».
+- Змінні `MUSIC_TOOLBOX_DATA_DIR` / `MUSIC_TOOLBOX_CONFIG_DIR` перевизначають ці шляхи
+  (так працюють тести).
+
+## Як користуватися
+
+1. **Налаштування** — робоча папка (за замовчуванням `~/Music/soundcloud`), папка бекапів,
+>>>>>>> 3bfb7591bb916fb6a944a0c851f474665b083c34
    стратегія результату обробки (новий файл із суфіксом / замінити з бекапом), паралельність
    завантажень (1–4), шаблон імені файлу `{prefix}{title}.{ext}`, шаблон тегів, формат.
 2. **Завантажити** — URL треку/плейлиста/профілю + префікс + діапазон (від–до) + формат →
@@ -91,9 +170,12 @@ git config --global --list
    Черга: прогрес-бар, швидкість, ETA, розмір; Пауза (нові треки не стартують, поточні
    доходять до кінця) / Продовжити / Скасувати все (kill yt-dlp + видалення `.part`);
    «Повторити помилкові», «Сховати завершені», подвійний клік по помилці — повний текст.
+<<<<<<< HEAD
    Для YouTube завантажується лише найкращий доступний аудіопотік (без відео); якщо окремої
    аудіодоріжки немає, відео завантажується в найгіршій якості, після чого з нього автоматично
    витягується аудіо, а тимчасове відео видаляється. Для інших джерел лишається поточна поведінка.
+=======
+>>>>>>> 3bfb7591bb916fb6a944a0c851f474665b083c34
    Після завершення плейлиста — системне сповіщення; на Windows — прогрес на іконці в панелі задач.
 3. **Пошук** — «назва — виконавець», галочки SoundCloud/YouTube (`scsearch10:`/`ytsearch10:`
    паралельно), підказки iTunes Search API (подвійний клік підставляє «виконавець - назва» у
@@ -105,8 +187,12 @@ git config --global --list
    (Nightcore 1.25 / Slowed 0.85), slowed + reverb, обрізати (`-c copy` або перекодування,
    «▶ Прослухати фрагмент» через QtMultimedia), fade in/out, нормалізація (двопрохідний
    loudnorm, −14 LUFS), конвертація (mp3 128/192/320, m4a, opus, flac, wav), об'єднання
+<<<<<<< HEAD
    (порядок = порядок у панелі «Файли»), витяг аудіодоріжки з вибраного відео, вирізати тишу.
    Пресети зберігаються в
+=======
+   (порядок = порядок у панелі «Файли»), вирізати тишу. Пресети зберігаються в
+>>>>>>> 3bfb7591bb916fb6a944a0c851f474665b083c34
    `presets.json`; пакетний запуск із прогресом по кожному файлу.
 
 ## Тести й лінт
@@ -159,6 +245,7 @@ tests/
 legacy/                  місце для старих скриптів (не імпортуються)
 ```
 
+<<<<<<< HEAD
 ## Збірка
 
 ```bash
@@ -174,6 +261,14 @@ bash build/build_appimage.sh 0.1.0                   # → dist/*.AppImage, dist
 Або push тегу `v0.1.0` — `build.yml` збере обидві платформи і прикріпить файли до Release.
 Деінсталятор не видаляє папку даних користувача. Оновлення yt-dlp/ffmpeg — з додатка;
 оновлення самого додатка — новим інсталятором.
+=======
+## Реліз через GitHub Actions
+
+Push тегу `v0.1.0` запускає `build.yml`: тести → PyInstaller → Inno Setup (Windows) і
+AppImage + .deb (Linux) → файли прикріплюються до GitHub Release. Деінсталятор не видаляє
+папку даних користувача. Оновлення yt-dlp/ffmpeg — з додатка; оновлення самого додатка —
+новим інсталятором.
+>>>>>>> 3bfb7591bb916fb6a944a0c851f474665b083c34
 
 ## Контракти
 
