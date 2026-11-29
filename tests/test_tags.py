@@ -87,13 +87,14 @@ def test_basic_tags_read(tmp_path: Path, ext: str) -> None:
 
 
 @pytest.mark.parametrize("ext", list(FORMATS))
-def test_strip_leaves_zero_tags(tmp_path: Path, ext: str) -> None:
+def test_strip_keeps_artist_and_sets_title_from_filename(tmp_path: Path, ext: str) -> None:
     p = _make(tmp_path, "PH_x", ext)
     (r,) = tags.strip_metadata([p])
     assert r.ok, r.error
     bt = tags.basic_tags(p)
-    assert not bt.has_any, tags.read_tags(p)
-    assert bt.title == "" and bt.album == ""
+    assert bt.title == p.stem and bt.artist == "Old A" and bt.album == ""
+    keys = [k for k, _ in tags.read_tags(p) if not k.startswith("@")]
+    assert len(keys) == 2, keys
     # Still playable / same duration.
     assert abs(tags.mutagen.File(p).info.length - 1.0) < 0.2
 
@@ -105,9 +106,9 @@ def test_set_album_after_strip_only_album(tmp_path: Path, ext: str) -> None:
     (r,) = tags.set_album_from_prefix([p])
     assert r.ok, r.error
     bt = tags.basic_tags(p)
-    assert bt.album == "PH_" and bt.title == "" and bt.artist == ""
+    assert bt.album == "PH_" and bt.title == p.stem and bt.artist == "Old A"
     keys = [k for k, _ in tags.read_tags(p) if not k.startswith("@")]
-    assert len(keys) == 1, keys
+    assert len(keys) == 3, keys
 
 
 def test_set_album_without_prefix_fails(tmp_path: Path) -> None:

@@ -21,6 +21,7 @@ from app.ui import taskbar
 from app.ui.file_browser import FileBrowser
 from app.ui.state import AppState
 from app.ui.tabs.download import DownloadTab
+from app.ui.tabs.player import PlayerTab
 from app.ui.tabs.process import ProcessTab
 from app.ui.tabs.search import SearchTab
 from app.ui.tabs.settings import SettingsTab
@@ -49,11 +50,13 @@ class MainWindow(QMainWindow):
         self.tabs = QTabWidget()
         self.download_tab = DownloadTab(state)
         self.search_tab = SearchTab(state)
+        self.player_tab = PlayerTab(state)
         self.tags_tab = TagsTab(state)
         self.process_tab = ProcessTab(state)
         self.settings_tab = SettingsTab(state)
         self.tabs.addTab(self.download_tab, "Завантажити")
         self.tabs.addTab(self.search_tab, "Пошук")
+        self.tabs.addTab(self.player_tab, "Плеєр")
         self.tabs.addTab(self.tags_tab, "Теги")
         self.tabs.addTab(self.process_tab, "Обробка")
         self.tabs.addTab(self.settings_tab, "Налаштування")
@@ -171,6 +174,7 @@ class MainWindow(QMainWindow):
                 return
             ctl.cancel_all()
         self.process_tab._stop_preview()
+        self.player_tab.stop()
         qs = self._qsettings()
         qs.setValue("main/geometry", self.saveGeometry())
         qs.setValue("main/splitter", self.splitter.saveState())

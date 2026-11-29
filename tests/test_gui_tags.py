@@ -88,7 +88,8 @@ def test_strip_then_album_via_gui(qapp, tmp_path: Path) -> None:
     tab.btn_strip.click()
     wait_until(lambda: not tab.batch.busy)
     assert tab.batch.table.rowCount() == 2
-    assert all(not tags.basic_tags(f).has_any for f in files)
+    assert all(tags.basic_tags(f).title == f.stem for f in files)
+    assert all(tags.basic_tags(f).artist == "" for f in files)
 
     tab.btn_album.click()
     wait_until(lambda: not tab.batch.busy)

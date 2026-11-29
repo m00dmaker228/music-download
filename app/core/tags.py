@@ -292,10 +292,12 @@ def parse_name(stem: str, template: str) -> dict[str, str]:
 
 
 def strip_metadata(paths: list[Path], progress: ProgressFn | None = None) -> list[OpResult]:
-    """1. Remove every tag and picture. ffmpeg `-map_metadata -1 -c copy`, mutagen fallback."""
+    """Keep artist and filename-based title; remove all other tags and pictures."""
     ffmpeg = binaries.find("ffmpeg")
 
     def one(p: Path) -> Path:
+        original = _open(p)
+        artist = _get(original, "artist")
         done = False
         if ffmpeg is not None:
             tmp = p.with_name(f"{p.stem}.mtbtmp{p.suffix}")
@@ -332,22 +334,40 @@ def strip_metadata(paths: list[Path], progress: ProgressFn | None = None) -> lis
                     log.warning("ffmpeg strip failed for %s: %s", p.name, cp.stdout.strip())
             finally:
                 tmp.unlink(missing_ok=True)
-        try:
-            audio = _open(p)
-        except UnsupportedFile:
-            if done:
-                return p
-            raise
+        audio = _open(p)
         if _has_any(audio) or not done:
             _delete_all(audio, p)
             audio = _open(p)
-            if _has_any(audio):
-                raise RuntimeError(
-                    "після очищення залишилися теги: " + ", ".join(audio.tags.keys())
-                )
+        _set(audio, "title", p.stem)
+        if artist:
+            _set(audio, "artist", artist)
+        audio.save()
+        audio = _open(p)
+        expected = {"title", "artist"} if artist else {"title"}
+        if (
+            _get(audio, "title") != p.stem
+            or _get(audio, "artist") != artist
+            or _has_cover(audio)
+            or _has_unwanted_tags(audio, expected)
+        ):
+            raise RuntimeError("не вдалося залишити лише title та artist")
         return p
 
     return _batch(paths, one, progress)
+
+
+def _has_unwanted_tags(audio, expected: set[str]) -> bool:
+    if audio.tags is None:
+        return "title" in expected
+    if _is_id3(audio):
+        allowed = {"title": "TIT2", "artist": "TPE1"}
+        return any(key not in {allowed[name] for name in expected} for key in audio.tags.keys())
+    if isinstance(audio, MP4):
+        allowed = {"title": "\xa9nam", "artist": "\xa9ART"}
+        return any(key not in {allowed[name] for name in expected} for key in audio.tags.keys())
+    if isinstance(audio, _VORBIS):
+        return any(str(key).lower() not in expected for key in audio.tags.keys())
+    return bool(audio.tags)
 
 
 def set_album_from_prefix(paths: list[Path], progress: ProgressFn | None = None) -> list[OpResult]:

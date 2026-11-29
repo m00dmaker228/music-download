@@ -38,7 +38,14 @@ def test_window_opens_with_five_tabs(qapp, fake_binary) -> None:
     win = MainWindow(state)
     win.show()
     titles = [win.tabs.tabText(i) for i in range(win.tabs.count())]
-    assert titles == ["Завантажити", "Пошук", "Теги", "Обробка", "Налаштування"]
+    assert titles == [
+        "Завантажити",
+        "Пошук",
+        "Плеєр",
+        "Теги",
+        "Обробка",
+        "Налаштування",
+    ]
 
     # Binary probe runs in a worker thread; wait for it to report back.
     for _ in range(20):
@@ -50,11 +57,13 @@ def test_window_opens_with_five_tabs(qapp, fake_binary) -> None:
 
     assert state.binaries["yt-dlp"].version == "2026.10.01"
     assert not state.binaries["ffmpeg"].available
-    # Missing ffmpeg → settings tab selected, feature tabs disabled with a hint.
+    # Missing binaries → settings tab selected; tag viewing stays available without ffmpeg.
     assert win.tabs.currentWidget() is win.settings_tab
-    assert not win.tags_tab.content.isEnabled()
-    assert not win.tags_tab.banner.isHidden()  # tab page itself is not current
-    assert "ffmpeg" in win.tags_tab.banner.text()
+    assert win.tags_tab.content.isEnabled()
+    assert win.tags_tab.banner.isHidden()
+    assert win.tags_tab.btn_view.isEnabled()
+    assert not win.process_tab.content.isEnabled()
+    assert "ffmpeg" in win.process_tab.banner.text()
     assert "ffmpeg" in win.status_bins.text()
     assert win.settings_tab.bin_table.item(0, 2).text() == "2026.10.01"
     win.close()

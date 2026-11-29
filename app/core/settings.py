@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import json
 import logging
-from dataclasses import asdict, dataclass, fields
+from dataclasses import asdict, dataclass, field, fields
 from pathlib import Path
 
 from . import paths
@@ -25,6 +25,7 @@ class Settings:
     default_format: str = "original"
     recursive_scan: bool = False
     tag_template: str = "{prefix}{artist} - {title}"
+    player_folders: list[str] = field(default_factory=list)
 
     def __post_init__(self) -> None:
         if not self.work_dir:
@@ -36,6 +37,10 @@ class Settings:
         if self.default_format not in DEFAULT_FORMATS:
             self.default_format = "original"
         self.parallel_downloads = max(1, min(4, int(self.parallel_downloads)))
+        if not isinstance(self.player_folders, list) or not all(
+            isinstance(folder, str) for folder in self.player_folders
+        ):
+            self.player_folders = []
 
     @property
     def work_path(self) -> Path:

@@ -33,7 +33,7 @@ log = logging.getLogger(__name__)
 
 
 class TagsTab(BaseTab):
-    required_binaries = ("ffmpeg", "ffprobe")
+    required_binaries: tuple[str, ...] = ()
 
     def __init__(self, state: AppState) -> None:
         super().__init__(state)
@@ -46,8 +46,10 @@ class TagsTab(BaseTab):
         actions = QGroupBox("Дії над вибраними файлами (кожна окремо)")
         grid = QGridLayout(actions)
 
-        self.btn_strip = QPushButton("1. Очистити всі метадані")
-        self.btn_strip.setToolTip("ffmpeg -map_metadata -1 -c copy; при невдачі — mutagen")
+        self.btn_strip = QPushButton("1. Очистити зайві теги")
+        self.btn_strip.setToolTip(
+            "Залишає виконавця, бере назву з імені файла; решту тегів та обкладинку видаляє"
+        )
         self.btn_strip.clicked.connect(self._strip)
         self.btn_album = QPushButton("2. Записати album = префікс")
         self.btn_album.setToolTip("album = частина назви до першого «_» включно")
