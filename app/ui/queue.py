@@ -231,8 +231,10 @@ class QueueController(QObject):
         title: str = "",
         on_item_done: Callable[[QueueItem], None] | None = None,
         start_index: int = 1,
+        dest_dir: Path | str | None = None,
     ) -> str:
         group_id = uuid.uuid4().hex[:8]
+        dest_text = str(dest_dir) if dest_dir else ""
         items: list[QueueItem] = []
         for i, t in enumerate(tracks, start_index):
             it = QueueItem(
@@ -242,6 +244,7 @@ class QueueController(QObject):
                 fmt=fmt,
                 group=group_id,
                 index=i,
+                dest_dir=dest_text,
             )
             if t.id and self.state.archive.has(t.source, t.id):
                 it.status = QueueStatus.SKIPPED
@@ -326,7 +329,7 @@ class QueueController(QObject):
     def _start(self, it: QueueItem) -> None:
         it.status = QueueStatus.DOWNLOADING
         self._dirty.add(it.task_id)
-        dest = self.state.settings.work_path
+        dest = Path(it.dest_dir) if it.dest_dir else self.state.settings.work_path
         template = self.state.settings.filename_template
         url, prefix, fmt, task_id = it.track.url, it.prefix, it.fmt, it.task_id
 
@@ -336,6 +339,7 @@ class QueueController(QObject):
                 dest,
                 prefix=prefix,
                 fmt=fmt,
+                audio_only=it.track.source == "youtube" or downloader.is_youtube_url(url),
                 filename_template=template,
                 progress=lambda p: ctx.progress(task_id=task_id, **p),
                 is_cancelled=ctx.is_cancelled,

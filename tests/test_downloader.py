@@ -6,8 +6,9 @@ from pathlib import Path
 
 import pytest
 
-from app.core import downloader
+from app.core import downloader, process
 from app.core.archive import Archive
+from app.core.models import OpResult
 
 pytestmark = pytest.mark.usefixtures("fake_ytdlp")
 
@@ -96,6 +97,96 @@ def test_download_mp3_format_reports_postprocess(tmp_path: Path) -> None:
     res = downloader.download_track("track://q", tmp_path, fmt="mp3_320", progress=events.append)
     assert res.ok and res.path.suffix == ".mp3"
     assert any(e["phase"] == "postprocess" for e in events)
+
+
+def test_youtube_audio_only_requests_audio_format(tmp_path: Path, monkeypatch) -> None:
+    commands: list[list[str | Path]] = []
+    popen = downloader.binaries.popen
+
+    def capture(args):
+        commands.append(list(args))
+        return popen(args)
+
+    monkeypatch.setattr(downloader.binaries, "popen", capture)
+    result = downloader.download_track("track://yt", tmp_path, audio_only=True)
+    assert result.ok, result.error
+    assert "-f" in commands[0]
+    assert commands[0][commands[0].index("-f") + 1] == "bestaudio"
+
+
+@pytest.mark.parametrize(
+    ("url", "expected"),
+    [
+        ("https://www.youtube.com/watch?v=dQw4w9WgXcQ", True),
+        ("https://youtu.be/dQw4w9WgXcQ", True),
+        ("https://music.youtube.com/watch?v=dQw4w9WgXcQ", True),
+        ("https://soundcloud.com/artist/track", False),
+        ("track://abc", False),
+    ],
+)
+def test_is_youtube_url(url: str, expected: bool) -> None:
+    assert downloader.is_youtube_url(url) is expected
+
+
+def test_youtube_fallback_downloads_worst_video_and_extracts_audio(
+    tmp_path: Path, monkeypatch
+) -> None:
+    commands: list[list[str | Path]] = []
+    popen = downloader.binaries.popen
+
+    def capture(args):
+        commands.append(list(args))
+        return popen(args)
+
+    monkeypatch.setattr(downloader.binaries, "popen", capture)
+    extracted_calls: list[tuple[list[Path], str]] = []
+
+    def fake_extract(paths: list[Path], fmt: str = "mp3_320", **_kwargs) -> list[OpResult]:
+        extracted_calls.append((list(paths), fmt))
+        src = paths[0]
+        ext = "m4a" if fmt == "original" else fmt.split("_")[0]
+        out = src.with_name(f"{src.stem}_audio.{ext}")
+        out.write_bytes(b"audio-bytes")
+        return [OpResult(src, True, out)]
+
+    monkeypatch.setattr(process, "extract_audio", fake_extract)
+    events: list[dict] = []
+    logs: list[str] = []
+
+    result = downloader.download_track(
+        "noaudio://fb",
+        tmp_path,
+        fmt="original",
+        audio_only=True,
+        progress=events.append,
+        log_fn=logs.append,
+    )
+    assert result.ok, result.error
+    assert result.source == "youtube"
+    assert len(commands) == 2
+    assert commands[0][commands[0].index("-f") + 1] == "bestaudio"
+    assert commands[1][commands[1].index("-f") + 1] == "worst/worstvideo+worstaudio"
+    assert "-x" not in commands[1]
+    assert extracted_calls == [([tmp_path / "Title fb.mp4"], "original")]
+    assert not (tmp_path / "Title fb.mp4").exists()
+    assert result.path == tmp_path / "Title fb.m4a"
+    assert result.path.is_file()
+    assert any(e["phase"] == "postprocess" for e in events)
+    assert any("найгіршій якості" in ln for ln in logs)
+
+
+def test_youtube_non_format_error_does_not_fallback(tmp_path: Path, monkeypatch) -> None:
+    commands: list[list[str | Path]] = []
+    popen = downloader.binaries.popen
+
+    def capture(args):
+        commands.append(list(args))
+        return popen(args)
+
+    monkeypatch.setattr(downloader.binaries, "popen", capture)
+    result = downloader.download_track("fail://yt", tmp_path, audio_only=True)
+    assert not result.ok
+    assert len(commands) == 1
 
 
 def test_download_already_exists(tmp_path: Path) -> None:

@@ -216,6 +216,26 @@ def test_install_ffmpeg_end_to_end(monkeypatch, tmp_path: Path) -> None:
     assert binaries.find("ffprobe") is not None
 
 
+def test_install_all_installs_ytdlp_and_ffmpeg(monkeypatch) -> None:
+    calls: list[tuple[str, object, object]] = []
+
+    def fake_install(name, progress, is_cancelled):
+        calls.append((name, progress, is_cancelled))
+        return [Path(name)]
+
+    monkeypatch.setattr(binaries, "install", fake_install)
+
+    def progress(*_):
+        pass
+
+    def cancelled():
+        return False
+
+    assert binaries.install_all(progress, cancelled) == [Path("yt-dlp"), Path("ffmpeg")]
+    assert [name for name, _, _ in calls] == ["yt-dlp", "ffmpeg"]
+    assert all(p is progress and c is cancelled for _, p, c in calls)
+
+
 def test_install_unknown() -> None:
     with pytest.raises(ValueError):
         binaries.install("sox")

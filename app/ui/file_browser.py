@@ -19,6 +19,7 @@ from PySide6.QtCore import (
 from PySide6.QtWidgets import (
     QAbstractItemView,
     QComboBox,
+    QFileDialog,
     QHBoxLayout,
     QHeaderView,
     QInputDialog,
@@ -187,13 +188,22 @@ class FileBrowser(QWidget):
         btn_open.clicked.connect(self._open_folder)
         btn_all = QPushButton("Вибрати всі")
         btn_all.clicked.connect(self.table.selectAll)
+        self.btn_prefix = QPushButton("Додати префікс")
+        self.btn_prefix.clicked.connect(self._add_prefix)
         self.btn_rename = QPushButton("Перейменувати")
         self.btn_rename.clicked.connect(self._rename)
         self.btn_delete = QPushButton("Видалити")
         self.btn_delete.clicked.connect(self._delete)
 
         buttons = QHBoxLayout()
-        for b in (self.btn_refresh, btn_open, btn_all, self.btn_rename, self.btn_delete):
+        for b in (
+            self.btn_refresh,
+            btn_open,
+            btn_all,
+            self.btn_prefix,
+            self.btn_rename,
+            self.btn_delete,
+        ):
             buttons.addWidget(b)
         buttons.addStretch()
 
@@ -204,12 +214,18 @@ class FileBrowser(QWidget):
         self.path_label = QLabel()
         self.path_label.setWordWrap(True)
         self.path_label.setTextInteractionFlags(Qt.TextInteractionFlag.TextSelectableByMouse)
+        self.btn_choose_dir = QPushButton("Вибрати папку…")
+        self.btn_choose_dir.setToolTip("Вибрати робочу папку, звідки брати файли")
+        self.btn_choose_dir.clicked.connect(self._choose_folder)
+        path_row = QHBoxLayout()
+        path_row.addWidget(self.path_label, 1)
+        path_row.addWidget(self.btn_choose_dir)
         self.count_label = QLabel()
 
         layout = QVBoxLayout(self)
         layout.setContentsMargins(4, 4, 4, 4)
         layout.addWidget(QLabel("<b>Файли</b>"))
-        layout.addWidget(self.path_label)
+        layout.addLayout(path_row)
         layout.addLayout(filters)
         layout.addWidget(self.table, 1)
         layout.addWidget(self.count_label)
@@ -303,10 +319,25 @@ class FileBrowser(QWidget):
 
     def _emit_selection(self, *_args) -> None:
         sel = self.selected_paths()
+        self.btn_prefix.setEnabled(bool(sel) or bool(self.model.files))
         self.btn_rename.setEnabled(len(sel) == 1)
         self.btn_delete.setEnabled(bool(sel))
         self.state.set_selection(sel)
         self.selection_changed.emit(sel)
+
+    def _choose_folder(self) -> None:
+        start = str(self.state.settings.work_path)
+        chosen = QFileDialog.getExistingDirectory(
+            self, "Вибрати папку (звідки брати файли)", start
+        )
+        if not chosen:
+            return
+        self.state.settings.work_dir = chosen
+        try:
+            self.state.save_settings()
+        except OSError as exc:
+            log.error("Cannot save work folder: %s", exc)
+            QMessageBox.critical(self, "Папка", f"Не вдалося зберегти налаштування:\n{exc}")
 
     def _open_folder(self) -> None:
         work = self.state.settings.work_path
@@ -321,6 +352,76 @@ class FileBrowser(QWidget):
     def _open_file(self, index: QModelIndex) -> None:
         src = self.proxy.mapToSource(index).row()
         open_in_file_manager(Path(self.model.file_at(src).path))
+
+    def _add_prefix(self) -> None:
+        selected = self.selected_paths()
+        if selected:
+            paths = selected
+            scope = f"{len(paths)} вибраних файл(ів)"
+        else:
+            paths = [Path(info.path) for info in self.model.files]
+            scope = f"{len(paths)} усіх файл(ів)"
+        if not paths:
+            QMessageBox.information(self, "Префікс", "У папці немає файлів.")
+            return
+
+        prefix, ok = QInputDialog.getText(
+            self,
+            "Додати префікс",
+            f"Префікс для {scope}:\nНаприклад: PH_",
+        )
+        prefix = prefix.strip()
+        if not ok or not prefix:
+            return
+        if any(ch in prefix for ch in '<>:"/\\|?*\x00'):
+            QMessageBox.warning(
+                self,
+                "Префікс",
+                'Префікс містить недопустимі символи: < > : " / \\ | ? *',
+            )
+            return
+        if (
+            QMessageBox.question(
+                self,
+                "Додати префікс",
+                f"Додати «{prefix}» до назв {scope}?",
+                QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.No,
+                QMessageBox.StandardButton.Yes,
+            )
+            != QMessageBox.StandardButton.Yes
+        ):
+            return
+
+        renamed = 0
+        skipped = 0
+        errors: list[str] = []
+        for old in paths:
+            if old.name.startswith(prefix):
+                skipped += 1
+                continue
+            target = old.with_name(f"{prefix}{old.name}")
+            n = 2
+            while target.exists():
+                target = old.with_name(f"{prefix}{old.stem}_{n}{old.suffix}")
+                n += 1
+            try:
+                old.rename(target)
+                self.state.library_cache.forget(old)
+                renamed += 1
+                log.info("Renamed %s -> %s", old, target)
+            except OSError as exc:
+                log.error("Prefix rename failed for %s: %s", old, exc)
+                errors.append(f"{old.name}: {exc}")
+
+        self.refresh()
+        message = f"Перейменовано: {renamed}"
+        if skipped:
+            message += f"\nВже мають префікс: {skipped}"
+        if errors:
+            message += f"\nПомилок: {len(errors)}"
+            QMessageBox.critical(self, "Додати префікс", message + "\n\n" + "\n".join(errors))
+        else:
+            QMessageBox.information(self, "Додати префікс", message)
 
     def _rename(self) -> None:
         sel = self.selected_paths()

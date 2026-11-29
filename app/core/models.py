@@ -69,6 +69,7 @@ class QueueItem:
     error: str | None = None
     group: str = ""  # playlist / batch this item belongs to
     index: int = 0  # 1-based position inside the playlist (0 = unknown)
+    dest_dir: str = ""  # empty = default settings.work_dir
 
 
 @dataclass(slots=True)

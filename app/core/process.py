@@ -34,8 +34,10 @@ OPERATIONS = (
     "fade",
     "normalize",
     "convert",
+    "extract_audio",
     "concat",
     "silence_remove",
+    "rename_prefix",
 )
 
 CONVERT_FORMATS = ("mp3_128", "mp3_192", "mp3_320", "m4a", "opus", "flac", "wav")
@@ -53,9 +55,17 @@ class OutputPolicy:
 
     strategy: str = "new_file"  # "new_file" | "replace_with_backup"
     backup_dir: Path | None = None
+    output_dir: Path | None = None
 
     def target(self, src: Path, suffix: str, ext: str | None = None) -> Path:
         ext = ext or src.suffix
+        if self.output_dir is not None:
+            candidate = self.output_dir / f"{src.stem}{suffix}{ext}"
+            n = 2
+            while candidate.exists():
+                candidate = self.output_dir / f"{src.stem}{suffix}_{n}{ext}"
+                n += 1
+            return candidate
         if self.strategy == "replace_with_backup" and ext == src.suffix:
             return src
         candidate = src.with_name(f"{src.stem}{suffix}{ext}")
@@ -150,6 +160,31 @@ def sample_rate_of(path: Path) -> int:
         return int(json.loads(cp.stdout)["streams"][0]["sample_rate"])
     except (KeyError, IndexError, ValueError, TypeError):
         return 44100
+
+
+def audio_codec_of(path: Path) -> str | None:
+    exe = binaries.find("ffprobe")
+    if exe is None:
+        return None
+    cp = binaries.run(
+        [
+            exe,
+            "-v",
+            "error",
+            "-select_streams",
+            "a:0",
+            "-show_entries",
+            "stream=codec_name",
+            "-of",
+            "json",
+            path,
+        ],
+        timeout=60,
+    )
+    try:
+        return str(json.loads(cp.stdout)["streams"][0]["codec_name"]).lower()
+    except (KeyError, IndexError, ValueError, TypeError):
+        return None
 
 
 _filters_cache: dict[Path, set[str]] = {}
@@ -270,7 +305,7 @@ def _batch(
     progress: ProgressFn | None,
     is_cancelled: CancelFn | None,
     policy: OutputPolicy | None,
-    ext: str | None = None,
+    ext: str | Callable[[Path], str] | None = None,
 ) -> list[OpResult]:
     """Shared driver: for each file, `build(src, tmp)` returns (ffmpeg args, expected duration)."""
     policy = policy or OutputPolicy()
@@ -280,9 +315,10 @@ def _batch(
         if is_cancelled and is_cancelled():
             results.append(OpResult(src, False, None, "Скасовано"))
             continue
-        out_ext = ext or src.suffix
+        out_ext = (ext(src) if callable(ext) else ext) or src.suffix
         target = policy.target(src, suffix, out_ext)
-        tmp = src.with_name(f"{src.stem}.mtbtmp{out_ext}")
+        target.parent.mkdir(parents=True, exist_ok=True)
+        tmp = target.with_name(f"{src.stem}.mtbtmp{out_ext}")
         try:
             args, expected = build(src, tmp)
 
@@ -552,6 +588,63 @@ def convert(
     return _batch(paths, "", build, progress, is_cancelled, policy, ext=f".{ext}")
 
 
+_ORIGINAL_CODEC_EXT: dict[str, str] = {
+    "aac": "m4a",
+    "alac": "m4a",
+    "opus": "opus",
+    "vorbis": "ogg",
+    "mp3": "mp3",
+    "mp2": "mp2",
+    "flac": "flac",
+}
+
+
+def _extract_target_and_codec(src: Path, fmt: str) -> tuple[str, list[str]]:
+    if fmt == "original":
+        codec = audio_codec_of(src)
+        if codec and codec in _ORIGINAL_CODEC_EXT:
+            return _ORIGINAL_CODEC_EXT[codec], ["-c:a", "copy"]
+        if codec and codec.startswith("pcm_"):
+            return "wav", ["-c:a", "copy"]
+        return "m4a", codec_args("m4a")
+    ext, _, br = fmt.partition("_")
+    bitrate = int(br) if br else None
+    return ext, codec_args(ext, bitrate)
+
+
+def extract_audio(
+    paths: list[Path],
+    fmt: str = "mp3_320",
+    progress: ProgressFn | None = None,
+    is_cancelled: CancelFn | None = None,
+    policy: OutputPolicy | None = None,
+) -> list[OpResult]:
+    """Extract the first audio stream from video files and save it as an audio file."""
+    if fmt != "original" and fmt not in CONVERT_FORMATS:
+        raise ValueError(f"невідомий формат: {fmt}")
+    chosen: dict[Path, tuple[str, list[str]]] = {}
+
+    def plan(src: Path) -> tuple[str, list[str]]:
+        if src not in chosen:
+            chosen[src] = _extract_target_and_codec(src, fmt)
+        return chosen[src]
+
+    def build(src: Path, tmp: Path):
+        dur = duration_of(src)
+        _ext, c_args = plan(src)
+        return ["-i", src, "-map", "0:a:0", "-vn", *c_args, tmp], dur
+
+    return _batch(
+        paths,
+        "_audio",
+        build,
+        progress,
+        is_cancelled,
+        policy,
+        ext=lambda src: f".{plan(src)[0]}",
+    )
+
+
 def concat(
     paths: list[Path],
     output_name: str | None = None,
@@ -565,12 +658,14 @@ def concat(
     first = paths[0]
     ext = first.suffix
     name = output_name or f"{first.stem}_joined"
-    target = first.with_name(f"{name}{ext}")
+    out_dir = policy.output_dir if policy and policy.output_dir is not None else first.parent
+    out_dir.mkdir(parents=True, exist_ok=True)
+    target = out_dir / f"{name}{ext}"
     n = 2
     while target.exists():
-        target = first.with_name(f"{name}_{n}{ext}")
+        target = out_dir / f"{name}_{n}{ext}"
         n += 1
-    tmp = first.with_name(f"{first.stem}.mtbtmp{ext}")
+    tmp = target.with_name(f"{first.stem}.mtbtmp{ext}")
     total = sum(duration_of(p) or 0 for p in paths) or None
     args: list = []
     for p in paths:
@@ -630,6 +725,78 @@ def silence_remove(
     return _batch(paths, "_nosilence", build, progress, is_cancelled, policy)
 
 
+def rename_prefix(
+    paths: list[Path],
+    prefix: str = "",
+    progress: ProgressFn | None = None,
+    is_cancelled: CancelFn | None = None,
+    policy: OutputPolicy | None = None,
+) -> list[OpResult]:
+    """Rename files by prepending `prefix` to their filename (no ffmpeg needed).
+
+    With ``output_dir`` set the original files are left untouched and the
+    renamed copies are written to the destination folder.  Without it the
+    files are renamed in-place (or in-place with a backup when
+    ``replace_with_backup`` is active).
+    """
+    if not prefix:
+        raise ValueError("вкажіть префікс для перейменування")
+    policy = policy or OutputPolicy()
+    results: list[OpResult] = []
+    total = len(paths)
+    for i, src in enumerate(paths, 1):
+        if is_cancelled and is_cancelled():
+            results.append(OpResult(src, False, None, "Скасовано"))
+            continue
+        if src.name.startswith(prefix):
+            results.append(OpResult(src, True, src))
+            if progress:
+                progress(i, total, src, percent=100.0)
+            continue
+        new_name = f"{prefix}{src.name}"
+        if policy.output_dir is not None:
+            dest_dir = policy.output_dir
+            dest_dir.mkdir(parents=True, exist_ok=True)
+            target = dest_dir / new_name
+            n = 2
+            while target.exists():
+                target = dest_dir / f"{prefix}{src.stem}_{n}{src.suffix}"
+                n += 1
+            try:
+                shutil.copy2(src, target)
+                log.info("Prefix copy: %s -> %s", src.name, target.name)
+                results.append(OpResult(src, True, target))
+            except Exception as exc:  # noqa: BLE001
+                log.error("%s: %s", src.name, exc)
+                results.append(OpResult(src, False, None, str(exc)))
+        else:
+            target = src.with_name(new_name)
+            n = 2
+            while target.exists() and target != src:
+                target = src.with_name(f"{prefix}{src.stem}_{n}{src.suffix}")
+                n += 1
+            try:
+                if policy.strategy == "replace_with_backup":
+                    backup_dir = policy.backup_dir or src.parent / "_backup"
+                    backup_dir.mkdir(parents=True, exist_ok=True)
+                    backup = backup_dir / src.name
+                    nb = 2
+                    while backup.exists():
+                        backup = backup_dir / f"{src.stem}_{nb}{src.suffix}"
+                        nb += 1
+                    shutil.copy2(src, backup)
+                    log.info("Backup: %s -> %s", src.name, backup.name)
+                src.rename(target)
+                log.info("Rename: %s -> %s", src.name, target.name)
+                results.append(OpResult(src, True, target))
+            except Exception as exc:  # noqa: BLE001
+                log.error("%s: %s", src.name, exc)
+                results.append(OpResult(src, False, None, str(exc)))
+        if progress:
+            progress(i, total, src, percent=100.0)
+    return results
+
+
 FUNCTIONS: dict[str, Callable[..., list[OpResult]]] = {
     "tempo": tempo,
     "pitch": pitch,
@@ -639,8 +806,10 @@ FUNCTIONS: dict[str, Callable[..., list[OpResult]]] = {
     "fade": fade,
     "normalize": normalize,
     "convert": convert,
+    "extract_audio": extract_audio,
     "concat": concat,
     "silence_remove": silence_remove,
+    "rename_prefix": rename_prefix,
 }
 
 __all__ = [*OPERATIONS, "FUNCTIONS", "OutputPolicy", "parse_time", "format_time"]

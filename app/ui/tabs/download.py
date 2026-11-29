@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import logging
+from pathlib import Path
 
 from PySide6.QtCore import Qt
 from PySide6.QtWidgets import (
@@ -11,6 +12,7 @@ from PySide6.QtWidgets import (
     QComboBox,
     QDialog,
     QDialogButtonBox,
+    QFileDialog,
     QFormLayout,
     QGroupBox,
     QHBoxLayout,
@@ -105,11 +107,7 @@ class DownloadTab(BaseTab):
 
         self.controller.changed.connect(self._refresh_counters)
         state.enqueue_tracks.connect(self.enqueue_tracks)
-        state.settings_changed.connect(
-            lambda: self.fmt.setCurrentIndex(
-                max(0, self.fmt.findData(state.settings.default_format))
-            )
-        )
+        state.settings_changed.connect(self._on_settings_changed)
         self._refresh_counters()
 
     # ------------------------------------------------------------------ form + profiles
@@ -124,6 +122,15 @@ class DownloadTab(BaseTab):
         self.url.setPlaceholderText("https://soundcloud.com/… або https://youtube.com/…")
         self.url.returnPressed.connect(self._add_url)
         f.addRow("URL", self.url)
+        self._default_dest_dir = self.state.settings.work_dir
+        self.dest_dir = QLineEdit(self._default_dest_dir)
+        self.dest_dir.setPlaceholderText("Папка для збереження результату…")
+        self.btn_dest_browse = QPushButton("Огляд…")
+        self.btn_dest_browse.clicked.connect(self._browse_dest)
+        dest_row = QHBoxLayout()
+        dest_row.addWidget(self.dest_dir, 1)
+        dest_row.addWidget(self.btn_dest_browse)
+        f.addRow("Куди зберігати", dest_row)
         row = QHBoxLayout()
         self.prefix = QLineEdit()
         self.prefix.setPlaceholderText("PH_")
@@ -352,10 +359,32 @@ class DownloadTab(BaseTab):
             self.proxy.invalidate()
 
     # ------------------------------------------------------------------ enqueue
+    def _on_settings_changed(self) -> None:
+        self.fmt.setCurrentIndex(max(0, self.fmt.findData(self.state.settings.default_format)))
+        new_default = self.state.settings.work_dir
+        if self.dest_dir.text().strip() in ("", self._default_dest_dir):
+            self.dest_dir.setText(new_default)
+        self._default_dest_dir = new_default
+
+    def _browse_dest(self) -> None:
+        start = self.dest_dir.text().strip() or self.state.settings.work_dir
+        chosen = QFileDialog.getExistingDirectory(self, "Куди зберігати завантаження", start)
+        if chosen:
+            self.dest_dir.setText(chosen)
+
+    def current_dest_dir(self) -> Path:
+        return Path(self.dest_dir.text().strip() or self.state.settings.work_dir)
+
     def enqueue_tracks(self, tracks: list[Track], prefix: str, fmt: str, title: str = "") -> None:
         if not tracks:
             return
-        self.controller.add_tracks(list(tracks), prefix, fmt, title or (prefix or "пошук"))
+        self.controller.add_tracks(
+            list(tracks),
+            prefix,
+            fmt,
+            title or (prefix or "пошук"),
+            dest_dir=self.current_dest_dir(),
+        )
 
     def _add_url(self) -> None:
         url = self.url.text().strip()
@@ -406,6 +435,7 @@ class DownloadTab(BaseTab):
             title=f"{prefix or info.title}",
             on_item_done=on_item_done,
             start_index=start_index,
+            dest_dir=self.current_dest_dir(),
         )
         self.form_status.setText(f"Додано в чергу: {len(info.entries)} ({info.title})")
         self.url.clear()

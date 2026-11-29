@@ -344,3 +344,15 @@ def install(
     if name in ("ffmpeg", "ffprobe"):
         return install_ffmpeg(progress, is_cancelled)
     raise ValueError(f"Unknown binary: {name}")
+
+
+def install_all(
+    progress: ProgressFn | None = None, is_cancelled: CancelFn | None = None
+) -> list[Path]:
+    """Install/update yt-dlp, ffmpeg and ffprobe in one operation."""
+    installed: list[Path] = []
+    for name in ("yt-dlp", "ffmpeg"):
+        if is_cancelled and is_cancelled():
+            raise CancelledError(name)
+        installed.extend(install(name, progress, is_cancelled))
+    return installed

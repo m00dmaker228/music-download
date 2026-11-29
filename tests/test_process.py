@@ -200,6 +200,70 @@ def test_convert(wav: Path, fmt: str) -> None:
     assert abs(dur(out) - 4.0) < 0.2
 
 
+def test_extract_audio_from_video(tmp_path: Path) -> None:
+    video = tmp_path / "clip.mp4"
+    subprocess.run(
+        [
+            ffmpeg,
+            "-y",
+            "-loglevel",
+            "error",
+            "-f",
+            "lavfi",
+            "-i",
+            "color=c=black:s=64x64:d=2",
+            "-f",
+            "lavfi",
+            "-i",
+            "sine=frequency=440:duration=2",
+            "-shortest",
+            "-c:v",
+            "mpeg4",
+            "-c:a",
+            "aac",
+            str(video),
+        ],
+        check=True,
+    )
+    results = process.extract_audio([video], fmt="mp3_128")
+    out = _only_ok(results)
+    assert out == tmp_path / "clip_audio.mp3"
+    assert abs(dur(out) - 2.0) < 0.2
+    probe = process.binaries.run(
+        [
+            process.binaries.find("ffprobe"),
+            "-v",
+            "error",
+            "-show_entries",
+            "stream=codec_type",
+            "-of",
+            "csv=p=0",
+            out,
+        ],
+        timeout=30,
+    )
+    assert probe.stdout.strip() == "audio"
+
+    orig_results = process.extract_audio([video], fmt="original")
+    orig_out = _only_ok(orig_results)
+    assert orig_out == tmp_path / "clip_audio.m4a"
+    assert abs(dur(orig_out) - 2.0) < 0.2
+    orig_probe = process.binaries.run(
+        [
+            process.binaries.find("ffprobe"),
+            "-v",
+            "error",
+            "-show_entries",
+            "stream=codec_type",
+            "-of",
+            "csv=p=0",
+            orig_out,
+        ],
+        timeout=30,
+    )
+    assert orig_probe.stdout.strip() == "audio"
+
+
 def test_concat(tmp_path: Path) -> None:
     a = gen(tmp_path / "A_1.wav", 2.0)
     b = gen(tmp_path / "A_2.wav", 3.0)
@@ -259,3 +323,26 @@ def test_codec_args() -> None:
     assert process.codec_args("mp3", 192)[-1] == "192k"
     assert process.codec_args(".flac") == ["-c:a", "flac"]
     assert process.codec_args("xyz") == []
+
+
+def test_rename_prefix_all_files(tmp_path: Path) -> None:
+    first = tmp_path / "Track 1.mp3"
+    second = tmp_path / "Track 2.flac"
+    first.write_bytes(b"one")
+    second.write_bytes(b"two")
+
+    results = process.rename_prefix([first, second], prefix="PH_")
+
+    assert all(result.ok for result in results)
+    assert (tmp_path / "PH_Track 1.mp3").read_bytes() == b"one"
+    assert (tmp_path / "PH_Track 2.flac").read_bytes() == b"two"
+
+
+def test_rename_prefix_skips_existing_and_rejects_empty(tmp_path: Path) -> None:
+    with pytest.raises(ValueError):
+        process.rename_prefix([], prefix="")
+
+    src = tmp_path / "PH_Track.mp3"
+    src.write_bytes(b"x")
+    results = process.rename_prefix([src], prefix="PH_")
+    assert results[0].ok and results[0].output_path == src

@@ -45,7 +45,7 @@ STRATEGY_LABELS = {
     "replace_with_backup": "Замінити, бекап у папку бекапів",
 }
 FORMAT_LABELS = {
-    "original": "Оригінал (без перекодування)",
+    "original": "Оригінал (YouTube — лише аудіо)",
     "mp3_320": "MP3 320 kbps",
     "m4a": "M4A (AAC)",
     "opus": "Opus",
@@ -86,6 +86,7 @@ class SettingsTab(QWidget):
         outer.addWidget(scroll)
 
         self._load_from_settings()
+        state.settings_changed.connect(self._load_from_settings)
         state.binaries_changed.connect(self._on_binaries)
         logbus.bus().record.connect(self._append_log)
 
@@ -212,6 +213,8 @@ class SettingsTab(QWidget):
 
         self.btn_check = QPushButton("Перевірити")
         self.btn_check.clicked.connect(self.state.refresh_binaries)
+        self.btn_all = QPushButton("Встановити всі компоненти")
+        self.btn_all.clicked.connect(lambda: self._install(None))
         self.btn_ytdlp = QPushButton("Встановити / оновити yt-dlp")
         self.btn_ytdlp.clicked.connect(lambda: self._install("yt-dlp"))
         self.btn_ffmpeg = QPushButton("Встановити / оновити ffmpeg + ffprobe")
@@ -220,10 +223,11 @@ class SettingsTab(QWidget):
         self.btn_cancel.setEnabled(False)
         self.btn_cancel.clicked.connect(self._cancel_install)
         grid = QGridLayout()
-        grid.addWidget(self.btn_ytdlp, 0, 0)
-        grid.addWidget(self.btn_ffmpeg, 0, 1)
-        grid.addWidget(self.btn_check, 1, 0)
-        grid.addWidget(self.btn_cancel, 1, 1)
+        grid.addWidget(self.btn_all, 0, 0, 1, 2)
+        grid.addWidget(self.btn_ytdlp, 1, 0)
+        grid.addWidget(self.btn_ffmpeg, 1, 1)
+        grid.addWidget(self.btn_check, 2, 0)
+        grid.addWidget(self.btn_cancel, 2, 1)
         v.addLayout(grid)
 
         self.install_progress = QProgressBar()
@@ -247,7 +251,7 @@ class SettingsTab(QWidget):
             path_item.setForeground(color)
 
     def _set_install_ui(self, busy: bool, label: str = "") -> None:
-        for b in (self.btn_check, self.btn_ytdlp, self.btn_ffmpeg):
+        for b in (self.btn_check, self.btn_all, self.btn_ytdlp, self.btn_ffmpeg):
             b.setEnabled(not busy)
         self.btn_cancel.setEnabled(busy)
         self.install_progress.setVisible(busy)
@@ -256,7 +260,7 @@ class SettingsTab(QWidget):
         if busy:
             self.install_progress.setRange(0, 0)
 
-    def _install(self, name: str) -> None:
+    def _install(self, name: str | None) -> None:
         if self._install_worker is not None:
             return
 
@@ -264,6 +268,8 @@ class SettingsTab(QWidget):
             def progress(stage: str, done: int, total: int) -> None:
                 ctx.progress(stage=stage, done=done, total=total)
 
+            if name is None:
+                return binaries.install_all(progress, ctx.is_cancelled)
             return binaries.install(name, progress, ctx.is_cancelled)
 
         w = workers.Worker(task)
@@ -272,8 +278,9 @@ class SettingsTab(QWidget):
         w.signals.error.connect(self._on_install_error)
         w.signals.done.connect(self._on_install_finished)
         self._install_worker = w
-        self._set_install_ui(True, f"Завантаження {name}…")
-        log.info("Installing %s", name)
+        label = "Завантаження всіх компонентів…" if name is None else f"Завантаження {name}…"
+        self._set_install_ui(True, label)
+        log.info("Installing %s", name or "all components")
         workers.start(w)
 
     def _cancel_install(self) -> None:

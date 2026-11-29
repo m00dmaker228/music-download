@@ -88,10 +88,21 @@ def main() -> int:
 
     # ---- download mode
     out_tpl = _arg("-o") or "%(title)s.%(ext)s"
-    ext = "mp3" if "mp3" in argv else "m4a"
+    fmt_arg = _arg("-f")
+    if scheme == "noaudio" and fmt_arg == "bestaudio":
+        print(
+            f"ERROR: [youtube] {rest}: Requested format is not available. "
+            "Use --list-formats for a list of available formats"
+        )
+        return 1
+    if scheme == "noaudio":
+        ext = "mp4"
+    else:
+        ext = "mp3" if "mp3" in argv else "m4a"
     title = f"Title {rest}"
     filename = out_tpl.replace("%(title)s", title).replace("%(ext)s", ext)
-    info = {"id": rest, "ie_key": "Soundcloud", "title": title}
+    ie_key = "Youtube" if scheme == "noaudio" else "Soundcloud"
+    info = {"id": rest, "ie_key": ie_key, "title": title}
     if scheme in ("fail", "dlfail"):
         print("ERROR: Unable to download: fake failure")
         return 1

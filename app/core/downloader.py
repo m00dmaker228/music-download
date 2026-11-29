@@ -13,8 +13,9 @@ import time
 from collections.abc import Callable
 from dataclasses import dataclass, field
 from pathlib import Path
+from urllib.parse import urlparse
 
-from . import binaries
+from . import binaries, process
 from .models import Track
 
 log = logging.getLogger(__name__)
@@ -41,6 +42,30 @@ _TEMPLATE_TOKENS = {
 }
 _INVALID = re.compile(r'[<>:"/\\|?*\x00-\x1f]')
 _ALREADY_RE = re.compile(r"^\[download\] (.+?) has already been downloaded")
+_FORMAT_UNAVAILABLE_RE = re.compile(
+    r"(requested format is not available|no suitable format|format.*not available)",
+    re.IGNORECASE,
+)
+
+
+def is_youtube_url(url: str) -> bool:
+    host = (urlparse(url).hostname or "").lower()
+    return (
+        host
+        in {
+            "youtu.be",
+            "youtube.com",
+            "www.youtube.com",
+            "m.youtube.com",
+            "music.youtube.com",
+            "youtube-nocookie.com",
+        }
+        or host.endswith(".youtube.com")
+    )
+
+
+def _is_format_unavailable(output: list[str]) -> bool:
+    return bool(_FORMAT_UNAVAILABLE_RE.search("\n".join(output)))
 
 
 class DownloadCancelled(Exception):
@@ -178,24 +203,18 @@ def _cleanup_partials(dest_dir: Path, started_at: float) -> list[Path]:
     return removed
 
 
-def download_track(
+def _run_ytdlp_download(
     url: str,
     dest_dir: Path,
-    prefix: str = "",
-    fmt: str = "original",
-    filename_template: str = "{prefix}{title}.{ext}",
-    progress: ProgressFn | None = None,
-    is_cancelled: CancelFn | None = None,
-    log_fn: LogFn | None = None,
-) -> DownloadResult:
-    """Download one track. Progress payloads are yt-dlp progress dicts plus `phase`.
-
-    No post-processing happens here except the format conversion yt-dlp itself does
-    for `fmt` (`-x`). Cancellation kills yt-dlp (and its ffmpeg) and deletes `.part` files.
-    """
-    dest_dir.mkdir(parents=True, exist_ok=True)
-    if fmt not in FORMAT_ARGS:
-        raise ValueError(f"Unknown format: {fmt}")
+    prefix: str,
+    fmt: str,
+    filename_template: str,
+    progress: ProgressFn | None,
+    is_cancelled: CancelFn | None,
+    log_fn: LogFn | None,
+    format_spec: str | None,
+    apply_fmt: bool,
+) -> tuple[DownloadResult, bool]:
     args = base_args() + [
         "--newline",
         "--progress-template",
@@ -207,14 +226,17 @@ def download_track(
         "--no-playlist",
         "-o",
         output_template(dest_dir, prefix, filename_template),
-        *FORMAT_ARGS[fmt],
+        *(["-f", format_spec] if format_spec else []),
+        *(FORMAT_ARGS[fmt] if apply_fmt else []),
         url,
     ]
     started = time.time()
     result = DownloadResult(ok=False)
+    already_existed = False
     proc = binaries.popen(args)
 
     def on_line(line: str) -> None:
+        nonlocal already_existed
         result.output.append(line)
         if line.startswith(_FILE_MARK):
             result.path = Path(line[len(_FILE_MARK) :].strip())
@@ -239,6 +261,7 @@ def download_track(
         m = _ALREADY_RE.match(line)
         if m and result.path is None:
             result.path = Path(m.group(1).strip())
+            already_existed = True
         if log_fn:
             log_fn(line)
 
@@ -249,15 +272,125 @@ def download_track(
             log.info("Removed partial files: %s", [p.name for p in removed])
         result.cancelled = True
         result.error = "Скасовано"
-        return result
+        return result, already_existed
     if code != 0:
         tail = "\n".join(result.output[-15:])
         result.error = f"yt-dlp завершився з кодом {code}\n{tail}"
         _cleanup_partials(dest_dir, started)
-        return result
+        return result, already_existed
     if result.path is None or not result.path.exists():
         # Older yt-dlp or a skipped download: fall back to the filename from progress.
         result.error = "yt-dlp не повідомив шлях до файлу"
-        return result
+        return result, already_existed
     result.ok = True
-    return result
+    return result, already_existed
+
+
+def download_track(
+    url: str,
+    dest_dir: Path,
+    prefix: str = "",
+    fmt: str = "original",
+    filename_template: str = "{prefix}{title}.{ext}",
+    progress: ProgressFn | None = None,
+    is_cancelled: CancelFn | None = None,
+    log_fn: LogFn | None = None,
+    audio_only: bool = False,
+) -> DownloadResult:
+    """Download one track. Progress payloads are yt-dlp progress dicts plus `phase`.
+
+    When `audio_only=True`, requests `bestaudio`. If no audio-only format is available,
+    falls back to downloading the worst-quality video and extracting its audio track.
+    """
+    dest_dir.mkdir(parents=True, exist_ok=True)
+    if fmt not in FORMAT_ARGS:
+        raise ValueError(f"Unknown format: {fmt}")
+
+    res, _ = _run_ytdlp_download(
+        url,
+        dest_dir,
+        prefix,
+        fmt,
+        filename_template,
+        progress,
+        is_cancelled,
+        log_fn,
+        format_spec="bestaudio" if audio_only else None,
+        apply_fmt=True,
+    )
+    if not audio_only or res.ok or res.cancelled or not _is_format_unavailable(res.output):
+        return res
+
+    note = "Окрема аудіодоріжка недоступна — завантажую відео в найгіршій якості та витягую аудіо…"
+    log.info("%s (%s)", note, url)
+    if log_fn:
+        log_fn(note)
+
+    fallback_started = time.time()
+    video_res, video_existed = _run_ytdlp_download(
+        url,
+        dest_dir,
+        prefix,
+        fmt,
+        filename_template,
+        progress,
+        is_cancelled,
+        log_fn,
+        format_spec="worst/worstvideo+worstaudio",
+        apply_fmt=False,
+    )
+    combined_output = [*res.output, note, *video_res.output]
+    video_res.output = combined_output
+    if not video_res.ok or video_res.path is None:
+        return video_res
+
+    video_path = video_res.path
+    if progress:
+        progress(
+            {
+                "status": "started",
+                "postprocessor": "ExtractAudio",
+                "phase": "postprocess",
+                "track_id": video_res.track_id,
+            }
+        )
+
+    op_res = process.extract_audio([video_path], fmt=fmt, is_cancelled=is_cancelled)[0]
+    if not video_existed:
+        video_path.unlink(missing_ok=True)
+
+    if is_cancelled and is_cancelled() or op_res.error == "Скасовано":
+        _cleanup_partials(dest_dir, fallback_started)
+        return DownloadResult(
+            ok=False,
+            cancelled=True,
+            error="Скасовано",
+            source=video_res.source,
+            track_id=video_res.track_id,
+            output=combined_output,
+        )
+    if not op_res.ok or op_res.output_path is None:
+        return DownloadResult(
+            ok=False,
+            error=op_res.error or "Не вдалося витягти аудіо з відео",
+            source=video_res.source,
+            track_id=video_res.track_id,
+            output=combined_output,
+        )
+
+    final_path = op_res.output_path
+    desired = video_path.with_suffix(final_path.suffix)
+    if desired != final_path and not desired.exists():
+        try:
+            final_path.replace(desired)
+            final_path = desired
+        except OSError as exc:
+            log.warning("Cannot rename %s -> %s: %s", final_path, desired, exc)
+
+    return DownloadResult(
+        ok=True,
+        path=final_path,
+        source=video_res.source,
+        track_id=video_res.track_id,
+        output=combined_output,
+    )

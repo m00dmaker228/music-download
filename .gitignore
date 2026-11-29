@@ -8,3 +8,4 @@ build/MusicToolbox/
 *.spec.bak
 *.egg-info/
 build/pyinstaller/
+MusicToolbox.lnk

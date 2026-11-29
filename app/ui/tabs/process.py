@@ -4,12 +4,14 @@ from __future__ import annotations
 
 import logging
 from dataclasses import dataclass
+from pathlib import Path
 
 from PySide6.QtCore import Qt, QUrl
 from PySide6.QtWidgets import (
     QCheckBox,
     QComboBox,
     QDoubleSpinBox,
+    QFileDialog,
     QFormLayout,
     QGroupBox,
     QHBoxLayout,
@@ -33,6 +35,8 @@ from app.ui.state import AppState
 from app.ui.tabs.base import BaseTab
 
 log = logging.getLogger(__name__)
+
+VIDEO_EXTS = {".mp4", ".mkv", ".webm", ".mov", ".avi", ".m4v", ".flv", ".wmv"}
 
 
 @dataclass(slots=True)
@@ -64,6 +68,7 @@ CONVERT_LABELS = (
     ("FLAC", "flac"),
     ("WAV", "wav"),
 )
+EXTRACT_LABELS = (("Оригінал (без перекодування)", "original"), *CONVERT_LABELS)
 
 OPS: list[OpSpec] = [
     OpSpec(
@@ -125,6 +130,12 @@ OPS: list[OpSpec] = [
         [Param("fmt", "Формат", "choice", "mp3_320", choices=CONVERT_LABELS)],
     ),
     OpSpec(
+        "extract_audio",
+        "Витягти аудіо з відео",
+        "Зберігає аудіодоріжку відеофайлу окремим аудіофайлом",
+        [Param("fmt", "Формат", "choice", "mp3_320", choices=EXTRACT_LABELS)],
+    ),
+    OpSpec(
         "concat",
         "Об'єднання",
         "concat; порядок = порядок у панелі «Файли»",
@@ -138,6 +149,12 @@ OPS: list[OpSpec] = [
             Param("threshold_db", "Поріг, дБ", "float", -50.0, -90.0, 0.0, 1.0),
             Param("min_duration", "Мін. тривалість тиші, с", "float", 0.5, 0.05, 10.0, 0.05),
         ],
+    ),
+    OpSpec(
+        "rename_prefix",
+        "Додати префікс до назви",
+        "Перейменовує файли, додаючи текст на початок імені (ffmpeg не потрібен)",
+        [Param("prefix", "Префікс", "str", "")],
     ),
 ]
 OPS_BY_KEY = {o.key: o for o in OPS}
@@ -237,14 +254,47 @@ class ProcessTab(BaseTab):
         for spec in OPS:
             self.op_list.addItem(spec.title)
             self.forms.addWidget(ParamForm(spec))
-        self.op_list.currentRowChanged.connect(self.forms.setCurrentIndex)
-        self.op_list.setCurrentRow(0)
+        self.op_list.currentRowChanged.connect(self._on_op_changed)
         self.op_list.setMaximumWidth(220)
 
         right = QWidget()
         rv = QVBoxLayout(right)
         rv.setContentsMargins(0, 0, 0, 0)
         rv.addWidget(self.forms)
+
+        self.video_src_widget = QWidget()
+        vsrc_form = QFormLayout(self.video_src_widget)
+        vsrc_form.setContentsMargins(0, 0, 0, 0)
+        self.video_src_dir = QLineEdit()
+        self.video_src_dir.setPlaceholderText("Не вибрано — при запуску відкриється вибір файлів")
+        self.btn_video_src_browse = QPushButton("Огляд…")
+        self.btn_video_src_browse.clicked.connect(self._browse_video_src)
+        self.btn_video_src_clear = QPushButton("Скинути")
+        self.btn_video_src_clear.clicked.connect(self.video_src_dir.clear)
+        vsrc_row = QHBoxLayout()
+        vsrc_row.addWidget(self.video_src_dir, 1)
+        vsrc_row.addWidget(self.btn_video_src_browse)
+        vsrc_row.addWidget(self.btn_video_src_clear)
+        vsrc_form.addRow("Папка з відео (звідки):", vsrc_row)
+        rv.addWidget(self.video_src_widget)
+
+        out_form = QFormLayout()
+        out_form.setContentsMargins(0, 0, 0, 0)
+        self.output_dir = QLineEdit()
+        self.output_dir.setPlaceholderText("Поруч із вихідним файлом (за замовчуванням)")
+        self.btn_output_browse = QPushButton("Огляд…")
+        self.btn_output_browse.clicked.connect(self._browse_output_dir)
+        self.btn_output_clear = QPushButton("Скинути")
+        self.btn_output_clear.clicked.connect(self.output_dir.clear)
+        out_row = QHBoxLayout()
+        out_row.addWidget(self.output_dir, 1)
+        out_row.addWidget(self.btn_output_browse)
+        out_row.addWidget(self.btn_output_clear)
+        out_form.addRow("Куди зберігати результат:", out_row)
+        rv.addLayout(out_form)
+
+        self.op_list.setCurrentRow(0)
+        self.video_src_widget.setVisible(self.current_spec().key == "extract_audio")
 
         self.btn_preview = QPushButton("▶ Прослухати фрагмент")
         self.btn_preview.setToolTip("Відтворює вибраний файл від «Від» до «До»")
@@ -295,6 +345,26 @@ class ProcessTab(BaseTab):
         )
 
     # ------------------------------------------------------------------ run
+    def _on_op_changed(self, idx: int) -> None:
+        self.forms.setCurrentIndex(idx)
+        self.video_src_widget.setVisible(
+            0 <= idx < len(OPS) and OPS[idx].key == "extract_audio"
+        )
+
+    def _browse_video_src(self) -> None:
+        start = self.video_src_dir.text().strip() or self.state.settings.work_dir
+        chosen = QFileDialog.getExistingDirectory(self, "Вибрати папку з відео", start)
+        if chosen:
+            self.video_src_dir.setText(chosen)
+
+    def _browse_output_dir(self) -> None:
+        start = self.output_dir.text().strip() or self.state.settings.work_dir
+        chosen = QFileDialog.getExistingDirectory(
+            self, "Куди зберігати результат обробки", start
+        )
+        if chosen:
+            self.output_dir.setText(chosen)
+
     def current_spec(self) -> OpSpec:
         return OPS[self.op_list.currentRow()]
 
@@ -303,20 +373,56 @@ class ProcessTab(BaseTab):
 
     def _policy(self) -> OutputPolicy:
         s = self.state.settings
-        return OutputPolicy(s.result_strategy, s.backup_path)
+        out_text = self.output_dir.text().strip()
+        return OutputPolicy(
+            s.result_strategy, s.backup_path, Path(out_text) if out_text else None
+        )
 
     def _run(self) -> None:
         spec = self.current_spec()
         params = self.current_form().values()
-        paths = list(self.state.selection)
-        if spec.key == "concat" and len(paths) < 2:
-            QMessageBox.information(self, spec.title, "Виберіть щонайменше два файли.")
-            return
         try:
             # Validate parameters eagerly with an empty batch so errors show before work starts.
             process.FUNCTIONS[spec.key]([], **params)
         except ValueError as exc:
             QMessageBox.warning(self, spec.title, str(exc))
+            return
+        if spec.key == "extract_audio":
+            src_dir_text = self.video_src_dir.text().strip()
+            if src_dir_text:
+                src_dir = Path(src_dir_text)
+                if not src_dir.is_dir():
+                    QMessageBox.warning(
+                        self, spec.title, f"Папка не існує:\n{src_dir}"
+                    )
+                    return
+                paths = [
+                    p
+                    for p in sorted(src_dir.iterdir())
+                    if p.is_file() and p.suffix.lower() in VIDEO_EXTS
+                ]
+                if not paths:
+                    QMessageBox.information(
+                        self, spec.title, "У вибраній папці не знайдено відеофайлів."
+                    )
+                    return
+            else:
+                selected, _ = QFileDialog.getOpenFileNames(
+                    self,
+                    "Вибрати відео",
+                    self.state.settings.work_dir,
+                    "Відео (*.mp4 *.mkv *.webm *.mov *.avi *.m4v *.flv *.wmv);;Усі файли (*)",
+                )
+                paths = [Path(path) for path in selected]
+        else:
+            paths = list(self.state.selection)
+        if spec.key == "concat" and len(paths) < 2:
+            QMessageBox.information(self, spec.title, "Виберіть щонайменше два файли.")
+            return
+        if not paths:
+            if spec.key == "extract_audio":
+                return
+            QMessageBox.information(self, spec.title, "Виберіть файли в панелі «Файли» ліворуч.")
             return
         params["policy"] = self._policy()
         self.batch.run(spec.title, process.FUNCTIONS[spec.key], paths, params)
